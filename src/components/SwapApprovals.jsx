@@ -1,7 +1,7 @@
 import { ArrowRight, BadgeCheck, Check, Mail, Phone, X } from "lucide-react";
 import { getAvatarColor, getInitials } from "../data/constants";
-import { OPEN_SWAP, SWAP_STATUS_LABEL, formatDay, otherSide, sideOf } from "../data/swaps";
-import SwapTimeline from "./SwapTimeline";
+import { OPEN_SWAP, SWAP_STATUS_LABEL, formatDay, otherSide, sideOf, swapNextStep } from "../data/swaps";
+import SwapTimeline, { NextStep } from "./SwapTimeline";
 
 const muted = { fontFamily: "var(--font-b)", fontSize: 12, color: "rgba(255,255,255,.45)", lineHeight: 1.55 };
 const btn = (color, bg, border) => ({
@@ -39,6 +39,8 @@ function SwapReview({ swap, me, onAction }) {
             {needsMe ? "Needs your approval" : myDecision === true && swap.status === "accepted" ? "Waiting for the other manager" : SWAP_STATUS_LABEL[swap.status]}
           </span>
         </div>
+
+        <NextStep step={swapNextStep(swap, me, "manager")} theme="dark" />
 
         {/* Incoming worker profile */}
         <div style={{ display: "flex", gap: 16, alignItems: "flex-start", flexWrap: "wrap", padding: 16, borderRadius: 16, background: "rgba(255,255,255,.03)", marginBottom: 18 }}>

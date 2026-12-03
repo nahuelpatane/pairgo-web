@@ -3,8 +3,8 @@ import { ArrowRight, BadgeCheck, Check, Mail, MapPin, Phone, RefreshCw, X } from
 import { api } from "../api";
 import { useAuth } from "../context/useAuth";
 import { CITIES, getAvatarColor, getInitials } from "../data/constants";
-import { OPEN_SWAP, SWAP_STATUS_LABEL, formatDay, otherSide, sideOf } from "../data/swaps";
-import SwapTimeline from "./SwapTimeline";
+import { OPEN_SWAP, SWAP_STATUS_LABEL, formatDay, otherSide, sideOf, swapNextStep } from "../data/swaps";
+import SwapTimeline, { NextStep } from "./SwapTimeline";
 
 const h2 = { fontFamily: "var(--font-d)", fontSize: 18, fontWeight: 700, color: "var(--ink)", letterSpacing: "-0.4px" };
 const muted = { fontFamily: "var(--font-b)", fontSize: 13, color: "var(--ink-muted)", lineHeight: 1.55 };
@@ -131,6 +131,8 @@ function SwapCard({ swap, me, onAction }) {
           </div>
         )}
 
+        <NextStep step={swapNextStep(swap, me, "worker")} />
+
         <SwapTimeline swap={swap} />
 
         {contact && (
@@ -155,8 +157,6 @@ function SwapCard({ swap, me, onAction }) {
             <button onClick={() => window.confirm("Cancel this swap? Both managers will see it was cancelled.") && onAction(swap.id, "cancel")}
               style={btn("#fff", "var(--ink-muted)", "rgba(0,0,0,.1)")}>Cancel swap</button>
           )}
-          {swap.status === "accepted" && <span style={{ ...muted, fontSize: 12, alignSelf: "center" }}>Both managers need to approve. We'll show it here.</span>}
-          {swap.status === "confirmed" && <span style={{ ...muted, fontSize: 12, alignSelf: "center" }}>Your manager marks the swap as started on the day you move.</span>}
         </div>
       </div>
     </div>

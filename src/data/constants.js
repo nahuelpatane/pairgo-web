@@ -17,6 +17,12 @@ export const VENUE_TYPES = [
   "Tour Operator", "Surf School", "Other",
 ];
 
+// What a venue can offer its staff (shown on the manager's venue profile)
+export const VENUE_PERKS = [
+  "Staff meals", "Accommodation", "Paid weekly", "Flexible hours", "Training provided",
+  "Tips shared", "Staff discounts", "Near the beach", "Transport help", "Free coffee",
+];
+
 export const AVATAR_COLORS = ["#e8654a", "#60a5fa", "#a78bfa", "#34d399", "#f472b6", "#fbbf24", "#6ee7b7", "#c084fc"];
 export const getAvatarColor = (id = "") => AVATAR_COLORS[id.charCodeAt(id.length - 1) % AVATAR_COLORS.length] || "#e8654a";
 export const getInitials = (name = "") => name.trim().split(" ").slice(0, 2).map(w => (w[0] || "").toUpperCase()).join("") || "?";

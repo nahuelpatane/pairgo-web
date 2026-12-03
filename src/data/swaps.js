@@ -41,5 +41,40 @@ export function swapSteps(swap) {
   }));
 }
 
+/**
+ * Plain-language "what happens next" for one swap, from the viewer's point of view.
+ * `yourTurn` marks the cases where the viewer is the one who has to act.
+ */
+export function swapNextStep(swap, me, viewer) {
+  const mine = sideOf(swap, me);
+  const theirs = otherSide(mine);
+  const partner = swap[theirs].worker?.name?.split(" ")[0] || "the other worker";
+  const pendingVenues = ["a", "b"].filter(k => swap[k].approval === null).map(k => swap[k].venueName);
+  const isManager = viewer === "manager";
+
+  switch (swap.status) {
+    case "proposed":
+      if (isManager) return null;
+      return mine === "b"
+        ? { yourTurn: true, text: `Your turn: accept or decline ${partner}'s proposal.` }
+        : { yourTurn: false, text: `Waiting for ${partner} to answer your proposal.` };
+    case "accepted":
+      if (isManager && swap[mine].approval === null) {
+        return { yourTurn: true, text: `Your turn: review ${partner} and approve or reject. Nothing changes until both venues say yes.` };
+      }
+      return { yourTurn: false, text: `Both workers agreed. Waiting for ${pendingVenues.join(" and ") || "the managers"} to approve.` };
+    case "confirmed":
+      return isManager
+        ? { yourTurn: true, text: "Both venues approved. On move day, mark the swap as started — your team updates automatically." }
+        : { yourTurn: false, text: "Both managers approved! Agree the move date with your partner; your manager marks the swap as started that day." };
+    case "active":
+      return isManager
+        ? { yourTurn: true, text: "Swap in progress. Mark it completed when it ends." }
+        : { yourTurn: false, text: "Swap in progress — enjoy your new city! Your manager marks it completed at the end." };
+    default:
+      return null;
+  }
+}
+
 export const formatDay = (d) =>
   d ? new Date(d).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : "";

@@ -1,12 +1,15 @@
 import { useState, useMemo, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, LogOut, Plus, Check, X as XIcon, ArrowRight, Star } from "lucide-react";
+import { ArrowLeft, LogOut, Plus, Check, X as XIcon, ArrowRight, Star, Users, RefreshCw, Briefcase, Inbox, Search, ChevronRight, Edit2, MapPin, Globe, AtSign, Phone } from "lucide-react";
+import EditVenueModal from "../components/EditVenueModal";
 import { useAuth } from "../context/useAuth";
 import { CITIES, ROLES, getInitials, getAvatarColor } from "../data/constants";
 import PostPositionModal from "../components/PostPositionModal";
 import RateWorkerModal from "../components/RateWorkerModal";
 import TeamPanel from "../components/TeamPanel";
 import SwapApprovals from "../components/SwapApprovals";
+import StepGuide from "../components/StepGuide";
+import { OPEN_SWAP, sideOf } from "../data/swaps";
 import { api } from "../api";
 
 const COMP_LABEL = {
@@ -50,25 +53,37 @@ const STATUS_STYLE = {
 
 // --- Tab bar ---
 function TabBar({ active, onChange, pendingCount, teamPendingCount, swapPendingCount }) {
-  const tabs = [
-    { id: "positions", label: "My Positions" },
-    { id: "browse",    label: "Browse Workers" },
-    { id: "requests",  label: "Requests", badge: pendingCount },
-    { id: "swaps",     label: "Job Swaps", badge: swapPendingCount },
-    { id: "team",      label: "My Team",  badge: teamPendingCount },
+  const groups = [
+    { label: "Job swaps", tabs: [
+      { id: "team",  label: "My Team",   icon: Users,     badge: teamPendingCount },
+      { id: "swaps", label: "Job Swaps", icon: RefreshCw, badge: swapPendingCount },
+    ] },
+    { label: "Hiring", tabs: [
+      { id: "positions", label: "My Positions",   icon: Briefcase },
+      { id: "requests",  label: "Applications",   icon: Inbox, badge: pendingCount },
+      { id: "browse",    label: "Browse Workers", icon: Search },
+    ] },
   ];
   return (
-    <div style={{ display: "flex", gap: 4, background: "rgba(255,255,255,.04)", padding: 4, borderRadius: 14, marginBottom: 28, overflowX: "auto" }}>
-      {tabs.map(t => (
-        <button key={t.id} onClick={() => onChange(t.id)}
-          style={{ flex: "1 0 auto", whiteSpace: "nowrap", position: "relative", padding: "10px 22px 10px 12px", borderRadius: 10, border: "none", cursor: "pointer", fontFamily: "var(--font-b)", fontSize: 13, fontWeight: 600, transition: "all .2s", background: active === t.id ? "rgba(255,255,255,.1)" : "transparent", color: active === t.id ? "#fff" : "rgba(255,255,255,.4)" }}>
-          {t.label}
-          {t.badge > 0 && (
-            <span style={{ position: "absolute", top: 5, right: 8, width: 18, height: 18, borderRadius: "50%", background: "var(--coral)", fontSize: 11, fontWeight: 700, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-              {t.badge}
-            </span>
-          )}
-        </button>
+    <div style={{ display: "flex", gap: 10, marginBottom: 28, overflowX: "auto", paddingBottom: 2 }}>
+      {groups.map(g => (
+        <div key={g.label} style={{ flex: `${g.tabs.length} 0 auto` }}>
+          <div style={{ fontFamily: "var(--font-b)", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1.4, color: "rgba(255,255,255,.3)", margin: "0 0 6px 6px" }}>{g.label}</div>
+          <div style={{ display: "flex", gap: 4, background: "rgba(255,255,255,.04)", padding: 4, borderRadius: 14 }}>
+            {g.tabs.map(({ id, label, icon: Icon, badge }) => (
+              <button key={id} onClick={() => onChange(id)}
+                style={{ flex: "1 0 auto", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "10px 14px", borderRadius: 10, border: "none", cursor: "pointer", fontFamily: "var(--font-b)", fontSize: 13, fontWeight: 600, transition: "all .2s", background: active === id ? "rgba(255,255,255,.1)" : "transparent", color: active === id ? "#fff" : "rgba(255,255,255,.4)" }}>
+                <Icon size={14} color={active === id ? "var(--coral)" : "currentColor"} />
+                {label}
+                {badge > 0 && (
+                  <span style={{ minWidth: 18, height: 18, padding: "0 5px", borderRadius: 100, background: "var(--coral)", fontSize: 11, fontWeight: 700, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    {badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   );
@@ -303,8 +318,9 @@ function EmptyState({ icon, title, desc, action }) {
 // Main component
 // ============================================================
 export default function ManagerProfile({ onBack }) {
-  const { user, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState("positions");
+  const { user, logout, updateUser } = useAuth();
+  const [showEdit, setShowEdit] = useState(false);
+  const [activeTab, setActiveTab] = useState("team");
   const [positions, setPositions] = useState([]);
   const [requests, setRequests] = useState([]);
   const [backpackers, setBackpackers] = useState([]);
@@ -344,8 +360,6 @@ export default function ManagerProfile({ onBack }) {
   const myPositions = positions.filter(p => p.managerId === user?.id);
   const myRequests  = requests.filter(r => r.managerId === user?.id);
   const openCount       = myPositions.filter(p => p.status === "open").length;
-  const activeCount     = myRequests.filter(r => r.status === "active").length;
-  const completedCount  = myRequests.filter(r => r.status === "completed").length;
   const pendingCount    = myRequests.filter(r => r.status === "pending").length;
   const hasOpenPosition = myPositions.some(p => p.status === "open");
   const invitedIds      = new Set(myRequests.map(r => r.backpackerId));
@@ -424,6 +438,75 @@ export default function ManagerProfile({ onBack }) {
     return side.approval === null;
   }).length;
 
+  // ─── Overview: what needs the manager now, and where they are in the swap flow ───
+  const activeTeam       = team.filter(l => l.status === "active");
+  const swapsToStart     = swaps.filter(s => s.status === "confirmed").length;
+  const swapsInProgress  = swaps.filter(s => OPEN_SWAP.includes(s.status)).length;
+  const swapsCompleted   = swaps.filter(s => s.status === "completed").length;
+  const newApplications  = myRequests.filter(r => r.status === "pending" && r.initiator === "backpacker").length;
+  const hasApprovedSwap  = swaps.some(s => s[sideOf(s, user?.id)].approval === true);
+  const hasStartedSwap   = swaps.some(s => ["active", "completed"].includes(s.status));
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  const attention = [
+    teamPendingCount > 0 && { icon: Users, tab: "team",
+      title: `${plural(teamPendingCount, "worker says", "workers say")} they work here`, sub: "Confirm them so they can swap jobs" },
+    swapPendingCount > 0 && { icon: RefreshCw, tab: "swaps",
+      title: `${plural(swapPendingCount, "swap needs", "swaps need")} your approval`, sub: "Review who would join your team" },
+    swapsToStart > 0 && { icon: Check, tab: "swaps",
+      title: `${plural(swapsToStart, "approved swap", "approved swaps")} ready to start`, sub: "Mark it as started on move day" },
+    newApplications > 0 && { icon: Inbox, tab: "requests",
+      title: `${plural(newApplications, "new application", "new applications")}`, sub: "Accept or decline backpackers who applied" },
+  ].filter(Boolean);
+
+  const guideSteps = [
+    {
+      key: "team", short: "Verify your team",
+      title: "Verify your team",
+      desc: "Your staff add your venue as their current job on Pairgo; you confirm who really works here. Only verified workers can swap.",
+      done: activeTeam.length > 0,
+      waiting: teamPendingCount === 0 && "No requests yet — ask your staff to sign up and add your venue",
+      action: teamPendingCount > 0 && { label: "Review team", onClick: () => setActiveTab("team") },
+    },
+    {
+      key: "approve", short: "Approve swaps",
+      title: "Approve job swaps",
+      desc: "When one of your workers agrees to trade places with a worker in another city, you review the person who'd join you. It only goes ahead if both managers approve.",
+      done: hasApprovedSwap,
+      waiting: swapPendingCount === 0 && "Nothing to review yet — swaps appear here once two workers agree",
+      action: swapPendingCount > 0 && { label: "Review swap", onClick: () => setActiveTab("swaps") },
+    },
+    {
+      key: "start", short: "Start the swap",
+      title: "Mark the swap as started",
+      desc: "On move day, mark it as started. Your team updates automatically: your worker leaves and the new one joins.",
+      done: hasStartedSwap,
+      waiting: swapsToStart === 0 && "Comes after both venues approve a swap",
+      action: swapsToStart > 0 && { label: "Start swap", onClick: () => setActiveTab("swaps") },
+    },
+  ];
+  const guideDone = activeTeam.length > 0 && hasApprovedSwap && hasStartedSwap;
+
+  // ─── Venue profile ───
+  const missingInfo = [
+    !user?.profilePhoto && "a logo",
+    !user?.bio && "a description",
+    !(user?.perks || []).length && "what you offer staff",
+  ].filter(Boolean);
+  const websiteHref = user?.website && (/^https?:\/\//i.test(user.website) ? user.website : `https://${user.website}`);
+
+  const handleSaveVenue = async (data) => {
+    const result = await updateUser(data);
+    if (!result.success) return result;
+    setShowEdit(false);
+    showToast("Venue profile saved");
+    // venue name/city are copied onto positions, team links and swaps — reload them
+    Promise.all([api.getPositions(), api.getEmployment(), api.getSwaps()])
+      .then(([pos, emp, sw]) => { setPositions(pos); setTeam(emp); setSwaps(sw); })
+      .catch(() => {});
+    return result;
+  };
+
   const handleApprove  = (id) => patchReq(id, { status: "active" },    "Swap accepted!");
   const handleDecline  = (id) => patchReq(id, { status: "declined" });
   const handleComplete = (id) => patchReq(id, { status: "completed" });
@@ -490,23 +573,59 @@ export default function ManagerProfile({ onBack }) {
 
         <div style={{ maxWidth: 900, margin: "0 auto", padding: "56px 32px 36px", width: "100%", position: "relative", zIndex: 1 }}>
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
-              <div style={{ width: 76, height: 76, borderRadius: 20, background: "linear-gradient(135deg, rgba(232,101,74,.2), rgba(229,161,0,.1))", border: "1px solid rgba(255,255,255,.1)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 36, flexShrink: 0 }}>
-                🏢
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 20, flexWrap: "wrap" }}>
+              <div style={{ width: 84, height: 84, borderRadius: 22, overflow: "hidden", background: "linear-gradient(135deg, rgba(232,101,74,.2), rgba(229,161,0,.1))", border: "1px solid rgba(255,255,255,.1)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 38, flexShrink: 0 }}>
+                {user?.profilePhoto ? <img src={user.profilePhoto} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : "🏢"}
               </div>
-              <div>
+              <div style={{ flex: 1, minWidth: 240 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
                   <h1 style={{ fontFamily: "var(--font-d)", fontSize: 30, fontWeight: 800, color: "#fff", letterSpacing: "-1.5px" }}>{venueName}</h1>
                   <span style={{ padding: "3px 10px", borderRadius: 100, background: "rgba(27,122,90,.2)", border: "1px solid rgba(27,122,90,.3)", fontFamily: "var(--font-b)", fontSize: 11, fontWeight: 700, color: "#4ade80", textTransform: "uppercase", letterSpacing: 1 }}>✓ Manager</span>
                 </div>
-                <div style={{ fontFamily: "var(--font-b)", fontSize: 14, color: "rgba(255,255,255,.4)" }}>
+                <div style={{ fontFamily: "var(--font-b)", fontSize: 14, color: "rgba(255,255,255,.5)" }}>
                   {venueType}{city ? ` · ${city}` : ""}{roleNeeded ? ` · Looking for ${roleNeeded}` : ""}
                 </div>
-                <div style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "rgba(255,255,255,.28)", marginTop: 4 }}>
+                <div style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "rgba(255,255,255,.3)", marginTop: 3 }}>
                   Managed by {displayName}
                 </div>
+
+                {user?.bio && (
+                  <p style={{ fontFamily: "var(--font-b)", fontSize: 14, color: "rgba(255,255,255,.6)", lineHeight: 1.65, marginTop: 12, maxWidth: 620 }}>{user.bio}</p>
+                )}
+
+                {(user?.perks || []).length > 0 && (
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
+                    {user.perks.map(p => (
+                      <span key={p} style={{ padding: "4px 11px", borderRadius: 100, background: "rgba(232,101,74,.1)", border: "1px solid rgba(232,101,74,.25)", fontFamily: "var(--font-b)", fontSize: 12, fontWeight: 600, color: "var(--coral)" }}>✓ {p}</span>
+                    ))}
+                  </div>
+                )}
+
+                {(user?.address || websiteHref || user?.instagram || user?.phone) && (
+                  <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 12, fontFamily: "var(--font-b)", fontSize: 13, color: "rgba(255,255,255,.45)" }}>
+                    {user.address && <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><MapPin size={13} /> {user.address}</span>}
+                    {websiteHref && <a href={websiteHref} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "rgba(255,255,255,.65)", textDecoration: "none" }}><Globe size={13} /> {user.website.replace(/^https?:\/\//i, "")}</a>}
+                    {user.instagram && <a href={`https://instagram.com/${user.instagram}`} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "rgba(255,255,255,.65)", textDecoration: "none" }}><AtSign size={13} /> {user.instagram}</a>}
+                    {user.phone && <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Phone size={13} /> {user.phone}</span>}
+                  </div>
+                )}
               </div>
+
+              <button onClick={() => setShowEdit(true)}
+                style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 16px", borderRadius: 100, border: "1px solid rgba(255,255,255,.15)", background: "rgba(255,255,255,.06)", color: "#fff", fontFamily: "var(--font-b)", fontSize: 13, fontWeight: 600, cursor: "pointer", flexShrink: 0, transition: "background .2s" }}
+                onMouseEnter={e => e.currentTarget.style.background = "rgba(255,255,255,.12)"}
+                onMouseLeave={e => e.currentTarget.style.background = "rgba(255,255,255,.06)"}>
+                <Edit2 size={13} /> Edit profile
+              </button>
             </div>
+
+            {missingInfo.length > 0 && (
+              <button onClick={() => setShowEdit(true)}
+                style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 18, padding: "10px 14px", borderRadius: 12, border: "1px dashed rgba(229,161,0,.35)", background: "rgba(229,161,0,.06)", color: "var(--gold)", fontFamily: "var(--font-b)", fontSize: 13, cursor: "pointer", textAlign: "left" }}>
+                💡 <span>Add {missingInfo.join(", ").replace(/, ([^,]*)$/, " and $1")} so workers know what your venue is like.</span>
+                <ChevronRight size={14} style={{ marginLeft: "auto", flexShrink: 0 }} />
+              </button>
+            )}
           </motion.div>
         </div>
       </div>
@@ -514,20 +633,59 @@ export default function ManagerProfile({ onBack }) {
       {/* CONTENT */}
       <div style={{ maxWidth: 900, margin: "0 auto", padding: "32px 32px 80px" }}>
 
+        {/* Needs your attention */}
+        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05, duration: 0.35 }} style={{ marginBottom: 24 }}>
+          <div style={{ fontFamily: "var(--font-b)", fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1.4, color: "rgba(255,255,255,.35)", marginBottom: 10 }}>
+            Needs your attention
+          </div>
+          {attention.length === 0 ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderRadius: 16, background: "rgba(74,222,128,.06)", border: "1px solid rgba(74,222,128,.15)", fontFamily: "var(--font-b)", fontSize: 13, color: "#4ade80", fontWeight: 600 }}>
+              <Check size={15} /> All caught up — nothing waiting on you.
+            </div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+              {attention.map(({ icon: Icon, title, sub, tab }) => (
+                <button key={title} onClick={() => setActiveTab(tab)}
+                  style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 16px", borderRadius: 16, background: "rgba(232,101,74,.08)", border: "1px solid rgba(232,101,74,.3)", cursor: "pointer", textAlign: "left", transition: "background .2s" }}
+                  onMouseEnter={e => e.currentTarget.style.background = "rgba(232,101,74,.14)"}
+                  onMouseLeave={e => e.currentTarget.style.background = "rgba(232,101,74,.08)"}>
+                  <div style={{ width: 36, height: 36, borderRadius: 10, background: "rgba(232,101,74,.18)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <Icon size={17} color="var(--coral)" />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontFamily: "var(--font-b)", fontSize: 14, fontWeight: 700, color: "#fff" }}>{title}</div>
+                    <div style={{ fontFamily: "var(--font-b)", fontSize: 12, color: "rgba(255,255,255,.45)" }}>{sub}</div>
+                  </div>
+                  <ChevronRight size={16} color="rgba(255,255,255,.4)" />
+                </button>
+              ))}
+            </div>
+          )}
+        </motion.div>
+
+        {/* How swaps work (hidden once the manager has been through a full swap) */}
+        {!guideDone && (
+          <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1, duration: 0.35 }}>
+            <StepGuide theme="dark" eyebrow="How job swaps work" title="Swap staff with venues in other cities" steps={guideSteps} />
+          </motion.div>
+        )}
+
         {/* Stats */}
         <motion.div
           initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1, duration: 0.35 }}
-          style={{ background: "rgba(255,255,255,.04)", border: "1px solid rgba(255,255,255,.07)", borderRadius: 20, padding: "22px 28px", marginBottom: 24, display: "flex", gap: 36, flexWrap: "wrap" }}>
+          transition={{ delay: 0.12, duration: 0.35 }}
+          style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 24 }}>
           {[
-            { label: "Open positions", value: openCount,    color: "var(--coral)" },
-            { label: "Active swaps",   value: activeCount,  color: "#4ade80" },
-            { label: "Completed",      value: completedCount, color: "var(--gold)" },
-          ].map((s, i) => (
-            <div key={i}>
+            { label: "Verified team",     value: activeTeam.length, color: "#4ade80",      tab: "team" },
+            { label: "Swaps in progress", value: swapsInProgress,   color: "var(--coral)", tab: "swaps" },
+            { label: "Swaps completed",   value: swapsCompleted,    color: "var(--gold)",  tab: "swaps" },
+            { label: "Open positions",    value: openCount,         color: "#60a5fa",      tab: "positions" },
+          ].map(s => (
+            <button key={s.label} onClick={() => setActiveTab(s.tab)}
+              style={{ textAlign: "left", background: "rgba(255,255,255,.04)", border: "1px solid rgba(255,255,255,.07)", borderRadius: 16, padding: "16px 18px", cursor: "pointer" }}>
               <div style={{ fontFamily: "var(--font-d)", fontSize: 26, fontWeight: 700, color: s.color, lineHeight: 1 }}>{s.value}</div>
-              <div style={{ fontFamily: "var(--font-b)", fontSize: 11, color: "rgba(255,255,255,.3)", textTransform: "uppercase", letterSpacing: 1, marginTop: 4 }}>{s.label}</div>
-            </div>
+              <div style={{ fontFamily: "var(--font-b)", fontSize: 11, color: "rgba(255,255,255,.35)", textTransform: "uppercase", letterSpacing: 1, marginTop: 6 }}>{s.label}</div>
+            </button>
           ))}
         </motion.div>
 
@@ -543,7 +701,10 @@ export default function ManagerProfile({ onBack }) {
           {activeTab === "positions" && (
             <motion.div key="positions" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.22 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-                <h2 style={{ fontFamily: "var(--font-d)", fontSize: 22, fontWeight: 700, color: "#fff", letterSpacing: "-0.5px" }}>My Positions</h2>
+                <div>
+                  <h2 style={{ fontFamily: "var(--font-d)", fontSize: 22, fontWeight: 700, color: "#fff", letterSpacing: "-0.5px", marginBottom: 4 }}>My Positions</h2>
+                  <p style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "rgba(255,255,255,.4)" }}>Open roles backpackers can apply to — separate from job swaps.</p>
+                </div>
                 <button onClick={() => setShowPostModal(true)}
                   style={{ display: "flex", alignItems: "center", gap: 7, background: "var(--coral)", color: "#fff", border: "none", borderRadius: 100, padding: "10px 18px", fontFamily: "var(--font-b)", fontSize: 13, fontWeight: 600, cursor: "pointer", transition: "background .2s" }}
                   onMouseEnter={e => e.currentTarget.style.background = "var(--coral-deep)"}
@@ -625,7 +786,10 @@ export default function ManagerProfile({ onBack }) {
           {activeTab === "requests" && (
             <motion.div key="requests" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.22 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-                <h2 style={{ fontFamily: "var(--font-d)", fontSize: 22, fontWeight: 700, color: "#fff", letterSpacing: "-0.5px" }}>Swap Requests</h2>
+                <div>
+                  <h2 style={{ fontFamily: "var(--font-d)", fontSize: 22, fontWeight: 700, color: "#fff", letterSpacing: "-0.5px", marginBottom: 4 }}>Applications</h2>
+                  <p style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "rgba(255,255,255,.4)" }}>Backpackers who applied to your positions, and the ones you invited.</p>
+                </div>
                 {pendingCount > 0 && (
                   <span style={{ padding: "4px 12px", borderRadius: 100, background: "rgba(232,101,74,.14)", border: "1px solid rgba(232,101,74,.3)", fontFamily: "var(--font-b)", fontSize: 12, fontWeight: 700, color: "var(--coral)" }}>
                     {pendingCount} pending
@@ -669,6 +833,11 @@ export default function ManagerProfile({ onBack }) {
         <PostPositionModal venueName={venueName} city={city}
           onClose={() => setShowPostModal(false)}
           onSubmit={handlePostPosition} />
+      )}
+      {showEdit && (
+        <EditVenueModal user={user} cityLocked={swapsInProgress > 0}
+          onClose={() => setShowEdit(false)}
+          onSave={handleSaveVenue} />
       )}
       {rateTarget && (
         <RateWorkerModal request={rateTarget}

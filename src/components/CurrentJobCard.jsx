@@ -20,7 +20,7 @@ const formatMonth = (ym) => {
  * "Current job" card on the worker profile. The worker picks the venue they work at
  * and the manager confirms it — that confirmation is what makes them verified.
  */
-export default function CurrentJobCard({ defaultRole = "", onToast }) {
+export default function CurrentJobCard({ defaultRole = "", onToast, onChanged }) {
   const [links, setLinks]     = useState([]);
   const [venues, setVenues]   = useState([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +52,7 @@ export default function CurrentJobCard({ defaultRole = "", onToast }) {
       setLinks(prev => [link, ...prev]);
       setAdding(false);
       onToast?.("Request sent to your manager ✉️");
+      onChanged?.();
     } catch (err) { onToast?.("Error: " + err.message); }
     setBusy(false);
   };
@@ -62,6 +63,7 @@ export default function CurrentJobCard({ defaultRole = "", onToast }) {
       const updated = await api.employmentAction(current.id, action);
       setLinks(prev => prev.map(l => l.id === updated.id ? updated : l));
       onToast?.(msg);
+      onChanged?.();
     } catch (err) { onToast?.("Error: " + err.message); }
     setBusy(false);
   };

@@ -7,6 +7,9 @@ import { api } from "../api";
 import JobsMap from "../components/JobsMap";
 import CurrentJobCard from "../components/CurrentJobCard";
 import SwapsPanel from "../components/SwapsPanel";
+import StepGuide from "../components/StepGuide";
+import { OPEN_SWAP } from "../data/swaps";
+import { resizeImage } from "../utils/image";
 
 // ─── Constants ────────────────────────────────────────────────
 const VISA_TYPES = ["Working Holiday 417","Working Holiday 462","Student 500","Graduate 485","Skilled Worker 482","Other"];
@@ -65,25 +68,6 @@ function calcProgress(u = {}) {
   if ((u.workExperience||[]).length > 0) s += 15;
   if (u.videoUrl)      s += 10;
   return Math.min(s, 100);
-}
-
-function resizeImage(file, maxPx = 400) {
-  return new Promise(resolve => {
-    const reader = new FileReader();
-    reader.onload = e => {
-      const img = new Image();
-      img.onload = () => {
-        const ratio = Math.min(maxPx / img.width, maxPx / img.height, 1);
-        const canvas = document.createElement("canvas");
-        canvas.width  = Math.round(img.width  * ratio);
-        canvas.height = Math.round(img.height * ratio);
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.82));
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 function greetingText() {
@@ -438,6 +422,7 @@ export default function BackpackerProfile({ onBack }) {
   const [positions, setPositions] = useState([]);
   const [requests, setRequests] = useState([]);
   const [swaps, setSwaps] = useState([]);
+  const [employment, setEmployment] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
 
@@ -473,11 +458,14 @@ export default function BackpackerProfile({ onBack }) {
 
   const handleLogout = () => { logout(); onBack(); };
 
+  const verifiedJob = employment.find(l => l.status === "active");
+  const pendingJob  = employment.find(l => l.status === "pending");
+
   const profile = {
     ...DEMO,
     name: user?.name || "Backpacker",
-    currentCity: user?.currentCity || "Sydney",
-    targetCity: user?.targetCity || "Melbourne",
+    currentCity: verifiedJob?.city || user?.currentCity || "",
+    targetCity: user?.targetCity || "",
     currentRole: user?.currentRole || "",
     visaType: user?.visaType || DEMO.visaType,
   };
@@ -487,11 +475,13 @@ export default function BackpackerProfile({ onBack }) {
   useEffect(() => { setSelectedJob(null); }, [tab]);
 
   useEffect(() => {
-    Promise.all([api.getPositions(), api.getRequests(), api.getSwaps()])
-      .then(([pos, reqs, sw]) => { setPositions(pos); setRequests(reqs); setSwaps(sw); })
+    Promise.all([api.getPositions(), api.getRequests(), api.getSwaps(), api.getEmployment()])
+      .then(([pos, reqs, sw, emp]) => { setPositions(pos); setRequests(reqs); setSwaps(sw); setEmployment(emp); })
       .catch(err => console.error("Error loading data:", err))
       .finally(() => setLoading(false));
   }, []);
+
+  const reloadEmployment = () => api.getEmployment().then(setEmployment).catch(() => {});
 
   const myRequests   = useMemo(() => requests.filter(r => r.backpackerId === user?.id), [requests, user]);
   const appliedIds   = useMemo(() => new Set(myRequests.filter(r => r.initiator === "backpacker").map(r => r.positionId)), [myRequests]);
@@ -565,6 +555,60 @@ export default function BackpackerProfile({ onBack }) {
 
   const pct = calcProgress({ ...user, bio, currentRole, visaType, availability, workExperience: workExp, videoUrl, profilePhoto, phone, nationality, languages });
 
+  // ─── Swap journey: where the worker is in the swap flow and what to do next ───
+  const openSwap = swaps.find(s => OPEN_SWAP.includes(s.status));
+  const finishedSwap = !openSwap && !user?.targetCity && swaps.some(s => s.status === "completed");
+  const swapPartner = openSwap ? (openSwap.a.workerId === user?.id ? openSwap.b : openSwap.a) : null;
+  const goSwaps = { onClick: () => setTab("swaps") };
+  const journeySteps = [
+    {
+      key: "job", short: "Verify your job",
+      title: "Get your current job verified",
+      desc: "Add the venue where you work now. Your manager confirms it on Pairgo — that makes you a verified worker.",
+      done: !!verifiedJob || finishedSwap,
+      waiting: pendingJob && `Waiting for your manager at ${pendingJob.venueName} to confirm`,
+      action: !pendingJob && { label: "Add current job", onClick: () => setTab("profile") },
+    },
+    {
+      key: "target", short: "Pick destination",
+      title: "Choose where you want to go",
+      desc: "Pick the city you'd like to move to. We match you with workers there, in your same role, who want to come to your city.",
+      done: !!user?.targetCity && user.targetCity !== verifiedJob?.city,
+      action: { label: "Choose city", ...goSwaps },
+    },
+    {
+      key: "visible", short: "Be visible",
+      title: "Turn on “Looking for a swap”",
+      desc: `So workers in ${user?.targetCity || "your destination"} can find you and send you a proposal.`,
+      done: !!user?.lookingForSwap,
+      action: { label: "Turn it on", ...goSwaps },
+    },
+    {
+      key: "agree", short: "Agree a swap",
+      title: "Agree a swap with another worker",
+      desc: "Send a proposal to one of your matches, or accept one you receive. You trade places: you take their job, they take yours.",
+      done: !!openSwap && openSwap.status !== "proposed",
+      waiting: openSwap?.status === "proposed" && openSwap.a.workerId === user?.id && `Waiting for ${swapPartner?.worker?.name || "your match"} to answer`,
+      action: !(openSwap?.status === "proposed" && openSwap.a.workerId === user?.id) && {
+        label: openSwap?.status === "proposed" ? "Review proposal" : "See matches", ...goSwaps,
+      },
+    },
+    {
+      key: "approve", short: "Managers approve",
+      title: "Both managers approve",
+      desc: "Your manager and theirs each review who would join their team. Nothing changes until both say yes.",
+      done: ["confirmed", "active"].includes(openSwap?.status),
+      waiting: openSwap?.status === "accepted" && "Waiting for the managers to review it",
+    },
+    {
+      key: "start", short: "Trade jobs",
+      title: "Move and start your new job",
+      desc: "Agree the move date with your partner. On that day your manager marks the swap as started and you join the other venue.",
+      done: openSwap?.status === "active" || finishedSwap,
+      waiting: openSwap?.status === "confirmed" && "Approved! Your manager marks it as started on move day",
+    },
+  ];
+
   const SELECT = { borderRadius: 10, padding: "8px 28px 8px 10px", background: "#fff", border: "1.5px solid rgba(0,0,0,.1)", fontFamily: "var(--font-b)", fontSize: 13, fontWeight: 500, outline: "none", cursor: "pointer", appearance: "none", color: "var(--ink-soft)" };
 
   const NAV_ITEMS = [
@@ -605,7 +649,11 @@ export default function BackpackerProfile({ onBack }) {
           .job-detail-grid{grid-template-columns:1fr!important;}
           .profile-header-grid{grid-template-columns:1fr!important;}
           .personal-grid{grid-template-columns:1fr!important;}
+          .stats-grid{grid-template-columns:repeat(2,1fr)!important;}
+          .swap-bio-grid{grid-template-columns:1fr!important;}
         }
+        .section-label{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-family:var(--font-b);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:var(--ink-muted);}
+        .section-label::after{content:"";flex:1;height:1px;background:rgba(0,0,0,.08);}
       `}</style>
 
       {/* ── SIDEBAR ── */}
@@ -683,9 +731,22 @@ export default function BackpackerProfile({ onBack }) {
                     {greetingText()}, {profile.name.split(" ")[0]} 👋
                   </h1>
                   <p style={{ fontFamily: "var(--font-b)", fontSize: 15, color: "var(--ink-muted)" }}>
-                    {new Date().toLocaleDateString("en-AU", { weekday:"long", day:"numeric", month:"long" })} · {profile.currentCity} → {profile.targetCity}
+                    {new Date().toLocaleDateString("en-AU", { weekday:"long", day:"numeric", month:"long" })}
+                    {profile.currentCity && profile.targetCity && <> · {profile.currentCity} → {profile.targetCity}</>}
                   </p>
                 </div>
+
+                {/* Swap journey */}
+                <StepGuide
+                  eyebrow="Your job swap"
+                  title={profile.targetCity && profile.currentCity ? `${profile.currentCity} → ${profile.targetCity}` : "Trade your job with a worker in another city"}
+                  steps={journeySteps}
+                  doneTitle={openSwap?.status === "active" ? "Your swap is in progress 🎉" : "Swap completed 🎉"}
+                  doneText={openSwap?.status === "active"
+                    ? `You're working at ${verifiedJob?.venueName || "your new venue"}. Your manager marks the swap completed at the end.`
+                    : "Want to keep travelling? Pick a new destination to start another swap."}
+                  doneAction={{ label: openSwap ? "View swap" : "New destination", ...goSwaps }}
+                />
 
                 {/* Alert cards row */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 28 }}>
@@ -704,6 +765,24 @@ export default function BackpackerProfile({ onBack }) {
                         </div>
                       </div>
                       <ChevronRight size={20} color="rgba(255,255,255,.7)" style={{ flexShrink: 0 }} />
+                    </motion.div>
+                  )}
+
+                  {/* Incoming swap proposals */}
+                  {incomingSwaps > 0 && (
+                    <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.08 }}
+                      style={{ background: "#fff", borderRadius: 18, padding: "16px 20px", display: "flex", alignItems: "center", gap: 14, border: "1.5px solid rgba(232,101,74,.35)", cursor: "pointer" }}
+                      onClick={() => setTab("swaps")}>
+                      <div style={{ width: 42, height: 42, borderRadius: 12, background: "var(--coral-glow)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <RefreshCw size={19} color="var(--coral)" />
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontFamily: "var(--font-d)", fontSize: 15, fontWeight: 700, color: "var(--ink)", marginBottom: 2 }}>
+                          {incomingSwaps === 1 ? "Someone wants to swap jobs with you" : `${incomingSwaps} workers want to swap jobs with you`}
+                        </div>
+                        <div style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "var(--ink-muted)" }}>Review the proposal and accept or decline</div>
+                      </div>
+                      <ChevronRight size={18} color="var(--ink-muted)" />
                     </motion.div>
                   )}
 
@@ -730,7 +809,7 @@ export default function BackpackerProfile({ onBack }) {
                       onClick={() => setTab("swaps")}>
                       <div style={{ width: 42, height: 42, borderRadius: 12, background: "#d1fae5", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20, flexShrink: 0 }}>✅</div>
                       <div style={{ flex: 1 }}>
-                        <div style={{ fontFamily: "var(--font-d)", fontSize: 15, fontWeight: 700, color: "var(--ink)", marginBottom: 2 }}>Active swap · {req.positionRole}</div>
+                        <div style={{ fontFamily: "var(--font-d)", fontSize: 15, fontWeight: 700, color: "var(--ink)", marginBottom: 2 }}>Accepted position · {req.positionRole}</div>
                         <div style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "var(--ink-muted)" }}>{req.managerVenueName} · {req.managerVenueCity}</div>
                       </div>
                       <ChevronRight size={18} color="var(--ink-muted)" />
@@ -739,15 +818,16 @@ export default function BackpackerProfile({ onBack }) {
                 </div>
 
                 {/* Stats row */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12, marginBottom: 32 }}>
+                <div className="stats-grid" style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12, marginBottom: 32 }}>
                   {[
-                    { label: "Applied",   value: myRequests.filter(r => r.initiator === "backpacker").length, icon: "📝", color: "var(--coral)" },
-                    { label: "Invites",   value: pendingInvites, icon: "🏢", color: "#60a5fa" },
-                    { label: "Active",    value: myRequests.filter(r => r.status === "active").length, icon: "✅", color: "var(--forest)" },
-                    { label: "Completed", value: myRequests.filter(r => r.status === "completed").length, icon: "⭐", color: "var(--gold)" },
+                    { label: "Swaps in progress", value: swaps.filter(s => OPEN_SWAP.includes(s.status)).length, icon: "🔄", color: "var(--coral)", tab: "swaps" },
+                    { label: "Swaps completed",   value: swaps.filter(s => s.status === "completed").length, icon: "⭐", color: "var(--gold)", tab: "swaps" },
+                    { label: "Job applications",  value: myRequests.filter(r => r.initiator === "backpacker").length, icon: "📝", color: "var(--forest)", tab: "swaps" },
+                    { label: "Manager invites",   value: pendingInvites, icon: "🏢", color: "#60a5fa", tab: "swaps" },
                   ].map((s, i) => (
                     <motion.div key={i} className="pcard" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 + 0.1 }}
-                      style={{ padding: "18px 20px" }}>
+                      onClick={() => setTab(s.tab)}
+                      style={{ padding: "18px 20px", cursor: "pointer" }}>
                       <div style={{ fontSize: 22, marginBottom: 8 }}>{s.icon}</div>
                       <div style={{ fontFamily: "var(--font-d)", fontSize: 28, fontWeight: 800, color: s.color, lineHeight: 1 }}>{s.value}</div>
                       <div style={{ fontFamily: "var(--font-b)", fontSize: 11, color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: 1, marginTop: 6 }}>{s.label}</div>
@@ -897,16 +977,18 @@ export default function BackpackerProfile({ onBack }) {
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
                   <div>
                     <h1 style={{ fontFamily: "var(--font-d)", fontSize: 28, fontWeight: 800, color: "var(--ink)", letterSpacing: "-1px", marginBottom: 4 }}>My Swaps</h1>
-                    <p style={{ fontFamily: "var(--font-b)", fontSize: 14, color: "var(--ink-muted)" }}>Trade jobs with a verified worker in the city you want to go to</p>
+                    <p style={{ fontFamily: "var(--font-b)", fontSize: 14, color: "var(--ink-muted)" }}>Two ways to move: trade jobs with another worker, or apply to an open position</p>
                   </div>
                 </div>
 
+                <div className="section-label">🔄 Job swap · trade places with a worker</div>
                 <SwapsPanel swaps={swaps} setSwaps={setSwaps} onToast={showToast} onGoProfile={() => setTab("profile")} />
 
+                <div className="section-label">📝 Open positions · apply directly</div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
                   <div>
                     <h2 style={{ fontFamily: "var(--font-d)", fontSize: 18, fontWeight: 700, color: "var(--ink)", letterSpacing: "-0.4px", marginBottom: 2 }}>Applications & invites</h2>
-                    <p style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "var(--ink-muted)" }}>Open positions you applied to and manager invites</p>
+                    <p style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "var(--ink-muted)" }}>Positions you applied to, and managers who invited you to theirs</p>
                   </div>
                   {pendingInvites > 0 && (
                     <span style={{ padding: "5px 14px", borderRadius: 100, background: "#fef3c7", border: "1px solid #fde68a", fontFamily: "var(--font-b)", fontSize: 12, fontWeight: 700, color: "#92400e" }}>
@@ -971,7 +1053,8 @@ export default function BackpackerProfile({ onBack }) {
                         <div>
                           <h2 style={{ fontFamily: "var(--font-d)", fontSize: 22, fontWeight: 800, color: "var(--ink)", letterSpacing: "-0.5px", marginBottom: 2 }}>{profile.name}</h2>
                           <p style={{ fontFamily: "var(--font-b)", fontSize: 13, color: "var(--ink-muted)" }}>
-                            {currentRole || <span style={{ fontStyle: "italic" }}>No role set</span>} · {profile.currentCity} → {profile.targetCity}
+                            {currentRole || <span style={{ fontStyle: "italic" }}>No role set</span>}
+                            {(profile.currentCity || profile.targetCity) && <> · {profile.currentCity || "?"} → {profile.targetCity || "?"}</>}
                           </p>
                         </div>
                         <button onClick={() => photoInputRef.current?.click()}
@@ -1046,7 +1129,7 @@ export default function BackpackerProfile({ onBack }) {
                 })()}
 
                 {/* ── CURRENT JOB (verified by manager) ── */}
-                <CurrentJobCard defaultRole={currentRole} onToast={showToast} />
+                <CurrentJobCard defaultRole={currentRole} onToast={showToast} onChanged={reloadEmployment} />
 
                 {/* ── PERSONAL INFO ── */}
                 <div className="pcard" style={{ padding: "24px 28px", marginBottom: 16 }}>
@@ -1183,7 +1266,7 @@ export default function BackpackerProfile({ onBack }) {
                 </div>
 
                 {/* Swap info + Bio */}
-                <div style={{ display: "grid", gridTemplateColumns: "260px 1fr", gap: 16, marginBottom: 16 }}>
+                <div className="swap-bio-grid" style={{ display: "grid", gridTemplateColumns: "260px 1fr", gap: 16, marginBottom: 16 }}>
                   {/* Coral swap card */}
                   <div style={{ background: "linear-gradient(145deg,#E8654A,#D4503A)", borderRadius: 20, padding: "24px 20px", color: "#fff", position: "relative", overflow: "hidden" }}>
                     <div style={{ position: "absolute", top: -25, right: -25, width: 120, height: 120, borderRadius: "50%", background: "rgba(255,255,255,.07)", pointerEvents: "none" }} />
@@ -1191,10 +1274,10 @@ export default function BackpackerProfile({ onBack }) {
                       <div style={{ fontFamily: "var(--font-b)", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 2, opacity: .7, marginBottom: 16 }}>🎒 Looking to swap</div>
                       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
                         <div><div style={{ fontSize: 10, opacity: .6, marginBottom: 3, textTransform: "uppercase", letterSpacing: 1 }}>From</div>
-                          <div style={{ fontFamily: "var(--font-d)", fontSize: 16, fontWeight: 700 }}>📍 {profile.currentCity}</div></div>
+                          <div style={{ fontFamily: "var(--font-d)", fontSize: 16, fontWeight: 700 }}>📍 {profile.currentCity || "Not set"}</div></div>
                         <div style={{ fontSize: 16, opacity: .6 }}>→</div>
                         <div><div style={{ fontSize: 10, opacity: .6, marginBottom: 3, textTransform: "uppercase", letterSpacing: 1 }}>To</div>
-                          <div style={{ fontFamily: "var(--font-d)", fontSize: 16, fontWeight: 700 }}>🎯 {profile.targetCity}</div></div>
+                          <div style={{ fontFamily: "var(--font-d)", fontSize: 16, fontWeight: 700 }}>🎯 {profile.targetCity || "Not set"}</div></div>
                       </div>
                       {[
                         { icon: "💼", label: "Current role", key: "currentRole", val: currentRole, opts: ROLES, set: setCurrentRole },

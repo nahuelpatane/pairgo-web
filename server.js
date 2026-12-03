@@ -208,10 +208,12 @@ app.patch('/api/requests/:id', requireAuth, async (req, res) => {
 // Public list of venues (managers) so workers can pick where they currently work
 app.get('/api/venues', async (_, res) => {
   const managers = await User.find({ role: 'manager', venueName: { $nin: [null, ''] } })
-    .select('name venueName city venueType').sort({ venueName: 1 });
+    .select('name venueName city venueType address website instagram bio perks profilePhoto').sort({ venueName: 1 });
   res.json(managers.map(m => ({
     managerId: m._id.toString(), managerName: m.name,
     venueName: m.venueName, city: m.city || '', venueType: m.venueType || '',
+    address: m.address || '', website: m.website || '', instagram: m.instagram || '',
+    bio: m.bio || '', perks: m.perks || [], logo: m.profilePhoto || '',
   })));
 });
 
@@ -528,8 +530,52 @@ app.patch('/api/users/:id', requireAuth, async (req, res) => {
   if (req.authUser.id !== req.params.id) return res.status(403).json({ error: 'Forbidden.' });
 
   const { password: _p, email: _e, role: _r, id: _id, ...updates } = req.body;
+  const me = req.authUser;
+
+  if ('name' in updates) {
+    updates.name = String(updates.name || '').trim();
+    if (!updates.name) return res.status(400).json({ error: 'Name is required.' });
+    updates.initials = initials(updates.name);
+  }
+
+  // Venue name/city are copied onto employment links, positions, requests and swaps:
+  // keep those copies in sync when a manager edits them.
+  let venueSync = null;
+  if (me.role === 'manager' && ('venueName' in updates || 'city' in updates || 'venueType' in updates)) {
+    if ('venueName' in updates) {
+      updates.venueName = String(updates.venueName || '').trim();
+      if (!updates.venueName) return res.status(400).json({ error: 'Venue name is required.' });
+    }
+    const cityChanged = 'city' in updates && updates.city !== me.city;
+    if (cityChanged) {
+      if (!updates.city) return res.status(400).json({ error: 'City is required.' });
+      const busy = await Swap.exists({
+        $or: [{ 'a.managerId': me.id }, { 'b.managerId': me.id }],
+        status: { $in: OPEN_SWAP_STATUSES },
+      });
+      if (busy) return res.status(409).json({ error: "You can't change your city while a job swap is in progress." });
+    }
+    venueSync = {
+      venueName: updates.venueName ?? me.venueName,
+      city:      updates.city      ?? me.city,
+      venueType: updates.venueType ?? me.venueType,
+    };
+  }
+
   const user = await User.findByIdAndUpdate(req.params.id, updates, { returnDocument: 'after', runValidators: false });
   if (!user) return res.status(404).json({ error: 'User not found' });
+
+  if (venueSync) {
+    const { venueName, city, venueType } = venueSync;
+    await Promise.all([
+      Employment.updateMany({ managerId: me.id, status: { $in: ['pending', 'active'] } }, { $set: { venueName, city } }),
+      Position.updateMany({ managerId: me.id, status: 'open' }, { $set: { venueName, city, venueType } }),
+      SwapRequest.updateMany({ managerId: me.id, status: { $in: ['pending', 'active'] } }, { $set: { managerVenueName: venueName, managerVenueCity: city } }),
+      // city can't change during an open swap, so only the name needs updating there
+      Swap.updateMany({ 'a.managerId': me.id, status: { $in: OPEN_SWAP_STATUSES } }, { $set: { 'a.venueName': venueName } }),
+      Swap.updateMany({ 'b.managerId': me.id, status: { $in: OPEN_SWAP_STATUSES } }, { $set: { 'b.venueName': venueName } }),
+    ]);
+  }
   const safe = user.toJSON();
   delete safe.password;
   res.json({ user: safe });

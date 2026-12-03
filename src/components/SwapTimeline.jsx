@@ -1,10 +1,30 @@
-import { Check, X } from "lucide-react";
+import { Check, Clock, X, Zap } from "lucide-react";
 import { swapSteps } from "../data/swaps";
 
 const THEMES = {
   light: { done: "var(--coral)", todo: "rgba(0,0,0,.12)", text: "var(--ink)", muted: "var(--ink-muted)", fail: "#dc2626", ok: "#1f9d55" },
   dark:  { done: "var(--coral)", todo: "rgba(255,255,255,.12)", text: "#fff", muted: "rgba(255,255,255,.4)", fail: "#f87171", ok: "#4ade80" },
 };
+
+/** One-line banner saying who has to act next. `step` comes from swapNextStep(). */
+export function NextStep({ step, theme = "light" }) {
+  if (!step) return null;
+  const dark = theme === "dark";
+  const yours = step.yourTurn;
+  const color = yours ? "var(--coral)" : dark ? "rgba(255,255,255,.6)" : "var(--ink-soft)";
+  const Icon = yours ? Zap : Clock;
+  return (
+    <div style={{
+      display: "flex", alignItems: "flex-start", gap: 8, padding: "10px 14px", borderRadius: 12, marginBottom: 16,
+      background: yours ? (dark ? "rgba(232,101,74,.12)" : "var(--coral-glow)") : (dark ? "rgba(255,255,255,.04)" : "#F5F4F0"),
+      border: `1px solid ${yours ? "rgba(232,101,74,.3)" : dark ? "rgba(255,255,255,.07)" : "rgba(0,0,0,.05)"}`,
+      fontFamily: "var(--font-b)", fontSize: 13, fontWeight: yours ? 600 : 500, color, lineHeight: 1.5,
+    }}>
+      <Icon size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+      <span>{step.text}</span>
+    </div>
+  );
+}
 
 const approvalText = (v) => (v === true ? "approved" : v === false ? "rejected" : "pending");
 

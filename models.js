@@ -47,6 +47,10 @@ const userSchema = new Schema({
   city:           String,
   venueType:      String,
   roleNeeded:     String,
+  address:        String,
+  website:        String,
+  instagram:      String,
+  perks:          [String],   // what the venue offers staff: meals, accommodation…
   lookingForSwap: { type: Boolean, default: false },
 }, { timestamps: true, toJSON: jsonTransform });
 
